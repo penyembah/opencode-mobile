@@ -1,0 +1,65 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: ios/OpenCode Mobile
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android compile SDK 37
+        working-directory: .
+        run: |
+          # The iOS app compiles shared/markdown-core via Gradle (Kotlin/Native),
+          # which configures the Android SDK. Install the required platform.
+          ./scripts/ensure-android-platform.sh 37
+
+      - name: Resolve Swift Package dependencies
+        run: bash ../../.github/scripts/resolve-ios-packages.sh
+
+      - name: Build .app for iOS Device
+        run: |
+          xcodebuild archive \
+            -project "OpenCode Mobile.xcodeproj" \
+            -scheme "OpenCode Mobile" \
+            -configuration Release \
+            -archivePath "$RUNNER_TEMP/OpenCodeMobile.xcarchive" \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="$RUNNER_TEMP/OpenCodeMobile.xcarchive/Products/Applications"
+          # Create Payload structure expected by .ipa
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP_PATH/"*.app "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -r -9 OpenCodeMobile-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenCodeMobile-unsigned-IPA
+          path: ${{ runner.temp }}/OpenCodeMobile-unsigned.ipa
+          retention-days: 14
